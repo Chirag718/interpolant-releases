@@ -34,10 +34,10 @@ Needs Python 3.9 or newer. Nothing else -- no GitHub access, no toolchain.
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64 -- any current Modal image
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl
 
 # ...or macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-macosx_11_0_arm64.whl
 
 interpolant --version
 
@@ -81,6 +81,23 @@ the handshake works, the guard prints `ENFORCING`, and every call fails
 *inside the server* as that API's own error. `interpolant doctor` starts each
 configured server and shakes hands with it, which is what catches this --
 [§9a](CUSTOMER_INTERFACE.md).
+
+**When a tool fails, your agent reads the tool's own words.** A failed call
+through the guard says which of four things happened in
+`structuredContent.status`: `pending_approval` (held for a person), `denied`
+(the guard said no), `tool_error` (**the guard allowed it and the system
+itself failed** -- the message is the system's, not ours), or `no_answer`
+(allowed, no tool result came back -- read `may_have_happened` before you
+retry). Branch on that, never on the text.
+
+**If your policy holds anything for a person, give the guard a door they can
+answer at.** `init` writes an `approvals` block and a separate approver token;
+a person opens `http://127.0.0.1:8781/`, signs in with that token, and sees
+every held action with two buttons. It is a second listener with a second
+credential on purpose: your agent holds the caller token, and one door would
+let it approve its own held actions. Without it, the only approver is whoever
+is at the terminal the guard was started from -- and in a container there is
+nobody there, so a held action waits for ever.
 
 **And do not write a credential in `guard.json`.** It is a file in your
 project. Write where the value comes from instead: `$env:NAME` for a platform

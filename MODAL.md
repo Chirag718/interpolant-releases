@@ -44,7 +44,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     # The wheel is a release asset, not a PyPI package. One line, no
     # toolchain; `manylinux_2_28` covers every current Modal image.
-    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl")
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")
 )
 
@@ -91,9 +91,10 @@ reaching the address at all.
 
 The secrets above are attached to the **guard's** function. The agent's
 Sandbox below is given one thing: `GUARD_CLIENT_TOKEN`, which buys the right
-to *ask*. It has no provider token, no server token, and no host key — with
-the host key it could mint a task token for any scope it liked and then pass
-every check honestly.
+to *ask*. It has no provider token, no server token, no approver token, and no
+host key — with the host key it could mint a task token for any scope it liked
+and then pass every check honestly, and with the approver token it could
+approve its own held actions (§3b).
 
 If the guard proxies MCP servers of yours, write each server's credential in
 `guard.json` as **`$env:NAME`**, never as the value
@@ -263,7 +264,7 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl")
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")     # your ceiling, policy and scope
 )
 
@@ -460,7 +461,8 @@ def agent():              # presents it; holds no provider credential
 ```
 
 Note which secrets go where. The agent gets the **client token only**. The
-host key and the provider credentials go to the guard alone: the host key
+host key, the approver token (§3b) and the provider credentials go to the
+guard alone: the host key
 signs task tokens, so anything holding it can mint a token for any scope, and
 `provider-credentials` is what the whole arrangement exists to keep away from
 the agent.
@@ -469,6 +471,62 @@ A guard started with no `listen`, on loopback, needs none of this.
 
 If you rotate the token, update the secret and restart both: the guard reads
 it once at start-up.
+
+---
+
+## 3b. Answering a held action, where there is no terminal
+
+An action your policy holds waits for a person. In a Modal container there is
+no terminal to ask, so until 0.2.3 a held action in the cloud could not be
+answered by anybody: the guard reported `ENFORCING`, the agent waited, and
+nothing could say yes. (The demo's live run found exactly this.)
+
+Give the guard an approvals door. Its token is **a third secret**, and a
+separate one on purpose: the agent holds `GUARD_CLIENT_TOKEN`, and if the two
+were one token the agent could approve its own held actions.
+
+```bash
+modal secret create interpolant-approver-token \
+    INTERPOLANT_APPROVER_TOKEN="$(cat .interpolant/approver.token)"
+```
+
+In `guard.json`, in the **guard's** image:
+
+```json
+"approvals": {"listen": "127.0.0.1:8781", "token": "$env:INTERPOLANT_APPROVER_TOKEN"}
+```
+
+Attach that secret to the guard's function and to nothing else:
+
+```python
+@app.function(secrets=[modal.Secret.from_name("interpolant-client-token"),
+                       modal.Secret.from_name("interpolant-host-key"),
+                       modal.Secret.from_name("interpolant-approver-token"),
+                       modal.Secret.from_name("provider-credentials")])
+@modal.web_server(8080)
+def guard(): ...
+```
+
+**Reach it, and do not publish it.** It speaks plain HTTP, so the approver
+token would cross the internet in a header if you exposed the port. Two ways
+that do not:
+
+* keep `listen` on `127.0.0.1` and reach it through `modal shell`, which puts
+  you inside the container:
+  `modal shell <app>::guard` then `curl -u a:$INTERPOLANT_APPROVER_TOKEN http://127.0.0.1:8781/api/pending`;
+* or bind it to `0.0.0.0:8781` and put a second `@modal.web_server(8781)`
+  **behind Modal's own proxy auth** in front of it, so Modal authenticates
+  the person before the approver token is ever presented. Do not expose it
+  with no proxy auth: `interpolant doctor` warns when `listen` is not
+  loopback, and that warning is this paragraph.
+
+Either way the agent's Sandbox cannot reach it: its `outbound_policy` allows
+the guard's agent port and nothing else, and it has no approver token to
+present if it could.
+
+`interpolant doctor` reports a guard with **no** approvals block as a
+warning, because in a container that silence means a held action waits for
+ever.
 
 ---
 

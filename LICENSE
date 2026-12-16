@@ -1,11 +1,79 @@
+Interpolant — Evaluation Licence
 Copyright (c) 2026. All rights reserved.
 
-This software is proprietary. It is made available to named design partners
-for evaluation under a separate written agreement, and no licence to use,
-copy, modify or distribute it is granted by its presence in this repository.
+This software is proprietary. These terms let you evaluate it. They do not
+let you run it in production or use it commercially; for that you need a
+separate written agreement with the copyright holder.
 
-The wheels attached to a release in this repository contain compiled
-programs. No source code is published here.
+1. WHAT YOU MAY DO
 
-If you have reached this repository without a written agreement in place,
-you have no licence to use the software; please get in touch.
+   You may download, install and run this software to evaluate it: to see
+   whether it does what you need, to test it against your own systems, and
+   to demonstrate it inside your own organisation.
+
+   You may do this internally and for your own benefit. You may use your own
+   data and your own non-production systems.
+
+2. WHAT YOU MAY NOT DO WITHOUT A WRITTEN AGREEMENT
+
+   a. Production use. Running it as part of a live service, a customer-facing
+      product, or any system your business depends on.
+
+   b. Commercial use. Using it to provide a service to anyone else, whether
+      or not you charge for it; using it on behalf of a client; or
+      incorporating it into anything you sell, licence or distribute.
+
+   c. Redistribution. Publishing, sublicensing, selling, lending or
+      otherwise making the software, or any part of it, available to anyone
+      outside your organisation.
+
+   d. Reverse engineering. Decompiling, disassembling or otherwise
+      attempting to derive the source code of the compiled programs, except
+      where applicable law expressly permits it despite this clause.
+
+   e. Removing or obscuring any copyright, licence or attribution notice.
+
+3. NO SOURCE CODE IS PUBLISHED HERE
+
+   The wheels attached to a release in this repository contain compiled
+   programs. The documentation in this repository describes the interfaces
+   those programs provide. Nothing here grants any right to the source code.
+
+4. THIS LICENCE CAN BE WITHDRAWN
+
+   The copyright holder may end this licence at any time, for any reason, by
+   notice. On ending, stop using the software and delete your copies. A
+   separate written agreement, where one exists, says what it says and takes
+   precedence over this document.
+
+5. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+   This matters more here than in most software. This program decides what
+   an automated agent is allowed to do with your systems and your
+   credentials. Evaluate it against systems you can afford to be wrong
+   about, read what it records, and satisfy yourself that it does what you
+   need before you rely on it for anything.
+
+6. NO LIABILITY
+
+   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+   Nothing in this licence excludes or limits liability that cannot lawfully
+   be excluded or limited.
+
+7. FEEDBACK
+
+   If you send feedback — bug reports, suggestions, or what went wrong in
+   your evaluation — the copyright holder may use it without obligation to
+   you. Do not send anything you consider confidential unless a separate
+   written agreement covers it.
+
+If you want to use this in production or commercially, get in touch.

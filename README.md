@@ -27,19 +27,19 @@ compiled programs, and the Python package has no dependencies.
 any current Modal image):
 
 ```bash
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl
 ```
 
 **macOS arm64** (Apple silicon, macOS 11+):
 
 ```bash
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-macosx_11_0_arm64.whl
 ```
 
 Then:
 
 ```bash
-interpolant --version          # interpolant 0.2.2
+interpolant --version          # interpolant 0.2.3
 interpolant doctor             # checks the environment, exits non-zero if broken
 ```
 
@@ -87,5 +87,8 @@ something unbuilt says so in its first line.
 
 ## Licence
 
-Proprietary. See [LICENSE](LICENSE). Made available to named design partners
-under a separate written agreement.
+Proprietary, and **evaluation only**. [LICENSE](LICENSE) lets you install it,
+run it against your own non-production systems, and demonstrate it inside your
+own organisation. It does not let you run it in production or use it
+commercially, and it does not let you redistribute it — for any of those, get
+in touch and we will put an agreement in place.

@@ -50,7 +50,7 @@ Last updated: **2026-12-15**.
 8a. [If you already run a proxy and a credential sidecar](#8a-if-you-already-run-a-proxy-and-a-credential-sidecar)
 8b. [Credentials from a self-hosted Nango](#8b-credentials-from-a-self-hosted-nango)
 9. [Real connectors](#9-real-connectors)
-9a. [Run an MCP server behind the guard (stdio)](#9a-run-an-mcp-server-behind-the-guard-stdio)
+9a. [Run an MCP server behind the guard (stdio)](#9a-run-an-mcp-server-behind-the-guard-stdio) -- including [what a refusal looks like](#what-a-refusal-looks-like-and-how-to-tell-wait-from-no) and [approving without a terminal](#approving-without-a-terminal-the-approvals-door)
 9b. [Add your own system: declared actions](#9b-add-your-own-system-declared-actions) -- including [adding an MCP server by configuration](#add-an-mcp-server-the-mcp-block)
 10. [Read the log](#10-read-the-log)
 11. [Check the setup: `doctor`](#11-check-the-setup-doctor)
@@ -80,12 +80,12 @@ No GitHub account, no repository access and no toolchain:
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64: manylinux_2_28 -- Debian 10+, Ubuntu 18.10+, RHEL 8+, Modal
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl
 
 # macOS arm64: Apple silicon, macOS 11+
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-macosx_11_0_arm64.whl
 
-interpolant --version          # interpolant 0.2.2
+interpolant --version          # interpolant 0.2.3
 ```
 
 There is no wheel for Windows, Linux arm64 or Intel macOS. `pip` reports no
@@ -107,7 +107,7 @@ What that run last produced, verified rather than intended:
 ```
 run       49689056317  (commit 4b692d7, 2026-12-16)
 platform  manylinux_2_28_x86_64  (the programs import GLIBC_2.28; the tag says so)
-built     interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
+built     interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
 install   PASS -- 26 checks, on Debian 12 (glibc 2.41)
 ```
 
@@ -151,7 +151,7 @@ gh run download <run-id> --repo Chirag718/interpolant \
 
 python3 -m venv .venv && . .venv/bin/activate
 pip install dist/interpolant-*-manylinux*_x86_64.whl
-interpolant --version          # interpolant 0.2.2
+interpolant --version          # interpolant 0.2.3
 ```
 
 **Artifacts expire** (90 days by default) and a release asset does not, so once
@@ -159,7 +159,7 @@ a version is tagged, prefer the release:
 
 ```bash
 gh release list --repo Chirag718/interpolant --limit 5
-gh release download v0.2.2 --repo Chirag718/interpolant \
+gh release download v0.2.3 --repo Chirag718/interpolant \
    --pattern '*manylinux*_x86_64.whl' --dir dist
 ```
 
@@ -178,7 +178,7 @@ programs with `cargo build --release`.
 # in a checkout of this repository
 source guard/scripts/env.sh                # puts cargo on PATH
 sdk/python/scripts/build_wheels.sh         # -> sdk/python/dist/*.whl
-pip install sdk/python/dist/interpolant-0.2.2-py3-none-*.whl
+pip install sdk/python/dist/interpolant-0.2.3-py3-none-*.whl
 ```
 
 That wheel is the whole product: nothing else is fetched and nothing is
@@ -362,7 +362,8 @@ typo is an error rather than a setting that does nothing.
   "ledger": "/abs/path/.interpolant/approvals.ledger",
   "mode": "shadow",
   "upstreams": {},
-  "servers": {}
+  "servers": {},
+  "approvals": {"listen": "127.0.0.1:8781", "token": "$file:/abs/path/.interpolant/approver.token"}
 }
 ```
 
@@ -389,6 +390,7 @@ not one. `verify_install.sh` has a three-line example that does it correctly.
 | `servers` | the MCP servers the guard proxies, in the shape `mcp.json` uses |
 | `listen` | where `guard-http` listens, as `host:port`. Default `127.0.0.1:0` — an ephemeral loopback port, which is what a guard started beside its agent has always used. Set it to serve agents in **another container**. Off loopback the guard **requires** a caller token and refuses to start without one; see below |
 | `client_token_file` | the caller token, written by `init`. Default: `client.token` beside `guard.json`. `GUARD_CLIENT_TOKEN` wins when both are set, because that is how a Modal Secret or a CI runner supplies it |
+| `approvals` | the door a person answers a held action at: `{"listen": "host:port", "token": "<source>"}`, both required. A **second** listener with a **second** credential, because the agent holds the caller token — see [§9a](#approving-without-a-terminal-the-approvals-door). Leave it out and a held action can only be answered at a terminal, which a container does not have. The token is written the way every credential is: `$env:`, `$file:`, `$keychain:` |
 
 ### Listening off loopback
 
@@ -1868,17 +1870,24 @@ mcp-guard:   To decide about northwind-mail, map its tools in `tools` in this bu
 
 ### What a refusal looks like, and how to tell "wait" from "no"
 
-The tool call comes back as a normal MCP result with `isError: true` — the
-call did not happen — and `structuredContent.status` says which kind of
-refusal it was. **A hold is not a denial**: one is worth calling again, the
-other is not.
+The tool call comes back as a normal MCP result with `isError: true` and
+`structuredContent.status` saying which kind of failure it was. **Four
+statuses, and they call for different behaviour** — branch on `status`, never
+on the text.
+
+| `status` | What happened | What an agent should do |
+|---|---|---|
+| `pending_approval` | the policy holds it for a person | wait, then call again |
+| `denied` | the guard said no | do not retry; try something else or stop |
+| `tool_error` | **the guard allowed it and the tool itself failed** | read the message — it is the system's own |
+| `no_answer` | allowed, and no tool result came back | check `may_have_happened` before retrying |
 
 Waiting on a person:
 
 ```json
 {
   "content": [{"type": "text",
-    "text": "vendor.create needs a person's approval. The guard is holding it; approve it and call again."}],
+    "text": "vendor.create needs a person's approval. A person can approve or deny it at http://127.0.0.1:8781/ (it needs the approver token, which this agent does not have and should not ask for). The guard is holding the call until then; call again after it is approved."}],
   "structuredContent": {"status": "pending_approval", "action": "vendor.create", "hold_id": 1},
   "isError": true
 }
@@ -1894,10 +1903,44 @@ Refused outright:
 }
 ```
 
-Branch on `structuredContent.status`, not on the text. The text names the
-action and the reason and nothing else — an agent learns that it may not, not
-what is there. The HTTP front end says the same thing with `202` and a
-`hold_id` for a hold, and `403` for a denial.
+**The tool's own failure, which is not the guard's doing:**
+
+```json
+{
+  "content": [{"type": "text",
+    "text": "the ledger is closed for the 2026-03 period; reopen it in Settings or post to the current period"}],
+  "structuredContent": {
+    "status": "tool_error", "guard": "allowed",
+    "server": "ledgerco", "tool": "void_invoice",
+    "code": -32000, "data": {"period": "2026-03"}
+  },
+  "isError": true
+}
+```
+
+That content is **the server's text, word for word**, with nothing of the
+guard's mixed into it — what an agent would have read with no guard in the
+way. `code` and `data` come through where the server sent them, because
+servers put the actionable part in `data`. This matters more than it sounds:
+before 0.2.3 the guard replaced such a message with its own refusal, so an
+agent retried calls that could never work and advised its user from a
+sentence the guard had written rather than the one the system sent. A server
+may report a tool failure either as a JSON-RPC error or as a result carrying
+`isError` — both arrive intact, and both are logged the same way.
+
+A **protocol** error from the server — one of JSON-RPC's own codes, such as
+`-32601 no such method` — is deliberately *not* a `tool_error`. It means the
+guard and the server do not agree on what exists, so nothing ran. It comes
+back as `no_answer` with `may_have_happened: false`, which says the call did
+not happen and a corrected one is safe. `may_have_happened` is `true` only
+when nobody can say: a timeout, or a server that died mid-call.
+
+The text of a **denial** names the action and the reason and nothing else: an
+agent learns that it may not, not what is there. The text of a `tool_error`
+is not the guard's to edit.
+
+The HTTP front end says the same things with `202` and a `hold_id` for a hold,
+and `403` for a denial.
 
 ### Listings are cut down, in both copies
 
@@ -1906,7 +1949,7 @@ once as text in `content`. The guard filters both, and rebuilds the text
 part from what survived. A reply whose scope cannot be decided is not
 relayed at all.
 
-### Approving at the terminal
+### Approving at the terminal: `INTERPOLANT_APPROVE_AT_TERMINAL`
 
 For a demo, or for somebody running the guard in their own shell:
 
@@ -1926,7 +1969,81 @@ once, and recorded in the ledger when it is used.
 
 **This is a demo convenience.** It approves whoever is at the agent's
 keyboard, which in a real deployment is often the agent's own operator. Real
-approvals belong out of band.
+approvals belong out of band — see the next section, which is where they go.
+
+### Approving without a terminal: the approvals door
+
+A container has no terminal. Until 0.2.3 that meant an action the policy held
+in a cloud deployment could never be answered by anybody: the guard reported
+`ENFORCING`, the agent waited, and nothing on earth could say yes.
+
+A guard now opens a **second listener** that a person answers at.
+
+```json
+"approvals": {
+  "listen": "127.0.0.1:8781",
+  "token":  "$file:.interpolant/approver.token"
+}
+```
+
+`interpolant init` writes that block and generates the token. Then:
+
+```bash
+open http://127.0.0.1:8781/          # sign in: any user name, the token as the password
+```
+
+The page lists every held action with what it is — the action's name, the
+method and path, the task's scope attributes, and the request body — and two
+buttons. There is no script on it.
+
+**It is a second door with a second credential, and that is the whole
+point.** Your agent holds the caller token and can reach the guard; if
+approving were a route on the guard's own listener, the agent would approve
+its own held actions and a hold would mean nothing. So:
+
+* a separate address, which your agent's egress policy does not allow;
+* a separate credential — the **approver token**, which the agent is never
+  given — required on every request, loopback included. In a shared container
+  the agent is local too, so "local" proves nothing;
+* nothing is sent in. A caller says *which hold*; the guard reads the action
+  out of its own list and signs it with its own key, exactly as the terminal
+  approver does.
+
+What an approval buys is unchanged: **one exact action, body included, once.**
+It is minted for this task, it expires, and the ledger records it when it is
+used.
+
+Every row carries a digest of the action it shows, and a button posts that
+digest back. If the hold list has moved on, the guard refuses and draws the
+page again — an id alone would let a click land on whatever is at that id by
+the time the click arrives.
+
+**Deny** takes the action off the list and writes down who said no. It does
+not make the action fail in some new way: a held action was already not
+happening, and nothing here can make it happen. If the agent asks again, it is
+held again and appears again — which is the truth, because the agent is still
+asking.
+
+For a script, the same door speaks JSON:
+
+```bash
+curl -H "Authorization: Bearer $(cat .interpolant/approver.token)" \
+     http://127.0.0.1:8781/api/pending
+# {"task_id": "...", "mode": "enforce", "pending": [{"id": 1, "digest": "…", "action": "…", …}]}
+
+curl -u "dana:$TOKEN" -d "id=1&digest=$DIGEST" http://127.0.0.1:8781/approve
+```
+
+**It speaks plain HTTP.** The approver token crosses the network in a header,
+so keep it on loopback and reach it with an SSH port-forward
+(`ssh -L 8781:127.0.0.1:8781 …`), or put TLS or a tunnel in front of it.
+`interpolant doctor` says so when it is bound anywhere else, and warns when no
+door is configured at all.
+
+**Slack buttons are not built.** They are the obvious next step and the
+plumbing here is what they would post to; what is missing is the signature
+verification and a workspace to test it against, and shipping that untested
+would be worse than not shipping it.
 
 ## 9b. Add your own system: declared actions
 
@@ -2396,8 +2513,10 @@ configured MCP server, by starting it and shaking hands with it** (§9a; use
 own start-up validation of that bundle** -- the policy against the schema, and
 every declared tool mapping resolved against the routes the bundle declares --
 **the attestation (exactly as the guard verifies it)**, the host key and its
-file mode, the task token, the log and ledger, secret-shaped variable names in
-the environment (names only), and outbound network access.
+file mode, the task token, the log and ledger, **the approvals door** -- that
+there is one at all, where it listens, and that its token resolves and is not
+written in plain text -- secret-shaped variable names in the environment
+(names only), and outbound network access.
 
 `doctor` passing and the guard starting are the same statement, and there is
 a test that says so. It is one function (`guard::validate_bundle`) that both
@@ -2470,8 +2589,10 @@ Stated plainly so nothing is built on top of it. These are milestones M2–M8.
    done — a self-hosted Nango (§8b). What is left is that the guard fetches
    once at start-up, so a task outliving its token still sees a 401. The
    obstacle is the scrub set, not the fetch; §8b says why.
-3. **Approvals without a terminal** — Slack, with a signed webhook as the
-   fallback. Until then a held action in a cloud container cannot be answered.
+3. **Slack approve/deny buttons.** The approvals door is built (§9a): a page
+   and a JSON endpoint a person answers a held action at, with its own
+   credential. Slack would post to the same place; what is missing is request
+   signature verification and a workspace to test it against.
 4. **Spending and usage limits, and a kill switch** — a count per transaction
    attributed to an agent and a customer, and a stop that every running guard
    honours.
@@ -2506,7 +2627,7 @@ these is available today and none should be designed against as if it were.
 
 | | What it will be |
 |---|---|
-| **Approvals without a terminal** | Today an approval is answered at `/dev/tty`, which a Modal container does not have, so a held action in the cloud cannot be answered at all. Next: a Slack approve/deny message, with a plain signed webhook as the fallback for teams without Slack. Both keep today's two guarantees — an approval is **bound to one exact action, body included**, and is **single-use**. Landing just after the Linux wheel |
+| **Slack approve/deny buttons** | Approving without a terminal is **built** as of 0.2.3: a page and a JSON endpoint on a second listener with its own credential (§9a), keeping both guarantees — an approval is **bound to one exact action, body included**, and is **single-use**. Slack would post to that same endpoint; what is missing is verifying Slack's request signature, and a workspace to test it against |
 | **An OIDC token instead of `--user`/`--role`** | `--identity-token` is refused today (§5a). Next: signature verification against the provider's JWKS, with issuer and audience pinned in configuration. Until then your backend verifies the token and passes the claims it trusts. This is a convenience, not a capability: identity already works |
 | **Policies written in English** | Describe a rule, an LLM drafts Cedar, and you see **what it newly allows and newly blocks** against your own log before it applies. Cedar's validator gates it, so a draft that does not compile is never offered, and the ceiling still bounds whatever is applied. A starter template for "wide read, careful write" ships with it |
 | **An optional AI check, per action** | For permissions that need judgement rather than a rule. **Off by default**, configured per action, and **it can only add a refusal, never remove one**: the deterministic decision happens first and a model is asked only about actions that already passed. Best-effort, and documented as no guarantee |

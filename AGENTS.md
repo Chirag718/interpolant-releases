@@ -32,10 +32,10 @@ One line, per platform. Both carry compiled binaries; no toolchain needed.
 
 ```bash
 # Linux x86_64 (this is what Modal images are)
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-manylinux_2_28_x86_64.whl
 
 # macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.3/interpolant-0.2.3-py3-none-macosx_11_0_arm64.whl
 ```
 
 Check it: `interpolant --version`.
@@ -386,7 +386,20 @@ Read the reason; they are specific on purpose.
 | `the policy does not permit <action> here` | add a `permit` to the workflow policy. The ceiling is not the problem. |
 | `<action> is outside the organisation's ceiling` | `interpolant acknowledge <action>`. |
 | `<action> is not an action the guard knows` | no route or tool mapping reaches it — section 6. |
-| `needs a person's approval` | the guard is holding it. Approve and call again. |
+| `needs a person's approval` | the guard is holding it. A person approves at the approvals door (`approvals` in `guard.json`, usually `http://127.0.0.1:8781/`), and you call again. **You cannot approve it yourself**: that door takes a credential you are not given, and asking the user for it is asking them to defeat their own guard. Tell them what is waiting and let them answer. |
+
+**Branch on `structuredContent.status`, not on the words.** A failed tool call
+through the guard carries one of four:
+
+| `status` | What it means | What to do |
+|---|---|---|
+| `pending_approval` | held for a person | tell the user where to approve; call again after |
+| `denied` | the guard said no | do not retry. Say what was refused and why |
+| `tool_error` | **the guard allowed it; the system itself failed** | the message is the system's own, not the guard's. Read it and act on it — it usually says what to do instead. Do not blame the guard, and do not retry unchanged |
+| `no_answer` | allowed, no tool result came back | read `may_have_happened`. `true` (timeout, dead server) means **check before retrying or you may do it twice**; `false` (a JSON-RPC protocol error) means nothing ran and a corrected call is safe |
+
+The commonest mistake here is treating `tool_error` as a permission problem
+and asking the user to loosen the policy. The policy already allowed it.
 
 **Do not route around a denial.** Calling the API directly to get past the
 guard defeats the entire thing, and the log will show you did. If an action
