@@ -32,10 +32,10 @@ One line, per platform. Both carry compiled binaries; no toolchain needed.
 
 ```bash
 # Linux x86_64 (this is what Modal images are)
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
 
 # macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
 ```
 
 Check it: `interpolant --version`.
@@ -81,10 +81,24 @@ environment of whatever started it before.
 Check every entry under `"servers"` before the first run:
 
 * A value like `${env:GITHUB_TOKEN}` or `${input:token}` was expanded by the
-  MCP client, not by the guard. Replace it with the real value from your
-  secret store at deploy time.
+  MCP client, not by the guard. The guard refuses to start on one.
 * A server that relied on a variable being exported in somebody's shell needs
   that variable named in `env`, because in a container nothing exports it.
+* **Never write a credential in `guard.json`.** It is a file in the project,
+  and you can read the project's files, which means so can anything else
+  running as you. Write **where the value comes from** instead:
+
+  | Write | Reads from |
+  | --- | --- |
+  | `"$env:GITHUB_TOKEN"` | the guard's own environment — a platform secret (`modal.Secret`, a Kubernetes secret) |
+  | `"$file:/run/secrets/token"` | a file, which must be readable by its owner alone |
+  | `"$keychain:github"` | the OS keychain (`security` on macOS, `secret-tool` elsewhere) |
+  | `"$plain:value"` | the value itself, when it is not a credential but is named like one |
+
+  `interpolant doctor` reports a credential written in plain text as **BAD**,
+  by name. If you are moving one, put it in the platform's secret store or an
+  owner-only file and leave only the `$env:`/`$file:` line behind — do not
+  paste it into any file in the repository, and do not print it.
 
 Get this wrong and nothing looks wrong: the server starts, the handshake
 works, the guard prints `ENFORCING`, and every call fails inside the server as

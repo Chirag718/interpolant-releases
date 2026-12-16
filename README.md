@@ -27,19 +27,19 @@ compiled programs, and the Python package has no dependencies.
 any current Modal image):
 
 ```bash
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
 ```
 
 **macOS arm64** (Apple silicon, macOS 11+):
 
 ```bash
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
 ```
 
 Then:
 
 ```bash
-interpolant --version          # interpolant 0.2.1
+interpolant --version          # interpolant 0.2.2
 interpolant doctor             # checks the environment, exits non-zero if broken
 ```
 

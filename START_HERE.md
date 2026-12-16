@@ -34,10 +34,10 @@ Needs Python 3.9 or newer. Nothing else -- no GitHub access, no toolchain.
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64 -- any current Modal image
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
 
 # ...or macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
 
 interpolant --version
 
@@ -75,12 +75,19 @@ copies your client's server entries into `guard.json` *verbatim*, and from
 then on the guard starts each server -- so a server gets the guard's own
 environment plus exactly what its `env` block names, and nothing from
 whatever used to start it. A value like `${env:GITHUB_TOKEN}` was expanded by
-your MCP client, not by the guard, and reaches the server as that literal
-text. Get this wrong and nothing looks wrong: the server starts, the
-handshake works, the guard prints `ENFORCING`, and every call fails *inside
-the server* as that API's own error. `interpolant doctor` starts each
+your MCP client, not by the guard; the guard refuses to start on one. Get
+this wrong in the other direction and nothing looks wrong: the server starts,
+the handshake works, the guard prints `ENFORCING`, and every call fails
+*inside the server* as that API's own error. `interpolant doctor` starts each
 configured server and shakes hands with it, which is what catches this --
 [§9a](CUSTOMER_INTERFACE.md).
+
+**And do not write a credential in `guard.json`.** It is a file in your
+project. Write where the value comes from instead: `$env:NAME` for a platform
+secret, `$file:/path` for a file readable by its owner alone,
+`$keychain:SERVICE` on a laptop. `doctor` reports a plain-text credential as
+`BAD`, and on the direct path `interpolant run` keeps every `$env:` variable
+your servers use out of the agent's own environment.
 
 `init` starts in **observe** mode: everything is recorded, nothing is
 blocked. Run your real workload, read the log, then turn enforcement on when

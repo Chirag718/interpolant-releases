@@ -44,7 +44,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     # The wheel is a release asset, not a PyPI package. One line, no
     # toolchain; `manylinux_2_28` covers every current Modal image.
-    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl")
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")
 )
 
@@ -53,7 +53,10 @@ image = (
     image=image,
     secrets=[modal.Secret.from_name("interpolant-host-key"),     # signs task tokens
              modal.Secret.from_name("interpolant-client-token"), # GUARD_CLIENT_TOKEN
-             modal.Secret.from_name("provider-credentials")],    # GUARD_CRED_*
+             # Every provider credential, and every credential a proxied MCP
+             # server needs. They are attached HERE and nowhere else: this is
+             # the container the agent cannot reach into.
+             modal.Secret.from_name("provider-credentials")],    # GUARD_CRED_*, server tokens
     min_containers=1,
 )
 @modal.web_server(8080, startup_timeout=60)
@@ -83,6 +86,37 @@ carry `Authorization: Bearer $GUARD_CLIENT_TOKEN`. That token only grants the
 right to ask — the policy still decides every request — and it is not a
 substitute for the network rules in §3, which are what stop anything else
 reaching the address at all.
+
+### Not one credential in the agent's container
+
+The secrets above are attached to the **guard's** function. The agent's
+Sandbox below is given one thing: `GUARD_CLIENT_TOKEN`, which buys the right
+to *ask*. It has no provider token, no server token, and no host key — with
+the host key it could mint a task token for any scope it liked and then pass
+every check honestly.
+
+If the guard proxies MCP servers of yours, write each server's credential in
+`guard.json` as **`$env:NAME`**, never as the value
+([CUSTOMER_INTERFACE §9a](CUSTOMER_INTERFACE.md#9a-run-an-mcp-server-behind-the-guard-stdio)).
+The secret then lives in the Modal Secret attached to this function, the
+guard reads it from its own environment at start-up, and `guard.json` — which
+travels in the image and is readable by anything that can read the image —
+holds only the name. `interpolant doctor` reports a credential written into
+that file as `BAD`.
+
+```json
+"servers": {
+  "github": {
+    "command": "/usr/local/bin/github-mcp-server",
+    "args": ["stdio"],
+    "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "$env:GITHUB_TOKEN"}
+  }
+}
+```
+
+Modal also mounts a secret as a file if you would rather
+(`$file:/run/secrets/...`); the guard refuses a secret file that is readable
+by anything but its owner.
 
 ### The agent: a Sandbox that can reach the guard and nothing else
 
@@ -229,7 +263,7 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl")
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")     # your ceiling, policy and scope
 )
 
@@ -273,6 +307,13 @@ def run_job(account_id: str):
 
 Notes that matter:
 
+* **Credentials: `interpolant run` keeps them out of the agent here.** This
+  is the direct path, where the guard is the parent, so `run` removes
+  `GUARD_CRED_*`, the host key, `NANGO_SECRET_KEY` and every variable a
+  server's `env` block reads with `$env:` from the agent's environment before
+  starting it, and prints what it kept out. That is the one thing this shape
+  *does* contain. It still cannot restrict the agent's network, so an agent
+  that reads a record can still post it elsewhere.
 * **Start in `"mode": "shadow"`.** Nothing is blocked and everything is
   recorded, so the first run tells you what the policy *would* have done
   before it does it. Switching to `"enforce"` is one field.
@@ -356,9 +397,16 @@ interpolant-sandboxcheck --guard 10.0.0.5/32 sandbox.json
 {"provider": "modal",
  "outbound_policy": [{"ip": "10.0.0.5/32", "action": "allow"},
                      {"any": true, "action": "block"}],
- "secrets": [],
+ "secrets": ["interpolant-client-token"],
  "env": {"INTERPOLANT_URL": "http://10.0.0.5:8080"}}
 ```
+
+**The caller token is the only secret it accepts on the agent.** A guard off
+loopback refuses to start without `GUARD_CLIENT_TOKEN` and answers `401` to a
+caller that does not present it, so the agent needs exactly that one and
+nothing else; any other secret attached to the agent's sandbox is a finding.
+It is recognised by a name holding `client-token`, which is a real limit worth
+stating: this reads a launch configuration, not the secret it names.
 
 What it catches that a reading would not: a policy whose **last** route blocks
 something specific rather than everything (so whatever it does not name is
@@ -430,6 +478,13 @@ The guard holds every credential; agents never receive them. On Modal:
 
 * provider tokens and the host key come from **`modal.Secret`**, never from
   the image and never from the repository;
+* **a proxied MCP server's own credential is named, not written.** In
+  `guard.json`, write `"GITHUB_PERSONAL_ACCESS_TOKEN": "$env:GITHUB_TOKEN"`
+  or `"$file:/run/secrets/token"` — the guard reads it at start-up from the
+  Secret attached to the guard's container. `guard.json` travels in the image;
+  a credential written in it is in the image, and `interpolant doctor` calls
+  that `BAD`. See
+  [§9a](CUSTOMER_INTERFACE.md#9a-run-an-mcp-server-behind-the-guard-stdio);
 * the guard reads a provider token from `GUARD_CRED_<host with dots as
   underscores>` — so `GUARD_CRED_drivemcp_googleapis_com`;
 * the host key goes in a `0600` file, as above. `GUARD_HOST_KEY_HEX` also

@@ -80,12 +80,12 @@ No GitHub account, no repository access and no toolchain:
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64: manylinux_2_28 -- Debian 10+, Ubuntu 18.10+, RHEL 8+, Modal
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl
 
 # macOS arm64: Apple silicon, macOS 11+
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.2/interpolant-0.2.2-py3-none-macosx_11_0_arm64.whl
 
-interpolant --version          # interpolant 0.2.1
+interpolant --version          # interpolant 0.2.2
 ```
 
 There is no wheel for Windows, Linux arm64 or Intel macOS. `pip` reports no
@@ -107,7 +107,7 @@ What that run last produced, verified rather than intended:
 ```
 run       49689056317  (commit 4b692d7, 2026-12-16)
 platform  manylinux_2_28_x86_64  (the programs import GLIBC_2.28; the tag says so)
-built     interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
+built     interpolant-0.2.2-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
 install   PASS -- 26 checks, on Debian 12 (glibc 2.41)
 ```
 
@@ -151,7 +151,7 @@ gh run download <run-id> --repo Chirag718/interpolant \
 
 python3 -m venv .venv && . .venv/bin/activate
 pip install dist/interpolant-*-manylinux*_x86_64.whl
-interpolant --version          # interpolant 0.2.1
+interpolant --version          # interpolant 0.2.2
 ```
 
 **Artifacts expire** (90 days by default) and a release asset does not, so once
@@ -159,7 +159,7 @@ a version is tagged, prefer the release:
 
 ```bash
 gh release list --repo Chirag718/interpolant --limit 5
-gh release download v0.2.1 --repo Chirag718/interpolant \
+gh release download v0.2.2 --repo Chirag718/interpolant \
    --pattern '*manylinux*_x86_64.whl' --dir dist
 ```
 
@@ -178,7 +178,7 @@ programs with `cargo build --release`.
 # in a checkout of this repository
 source guard/scripts/env.sh                # puts cargo on PATH
 sdk/python/scripts/build_wheels.sh         # -> sdk/python/dist/*.whl
-pip install sdk/python/dist/interpolant-0.2.1-py3-none-*.whl
+pip install sdk/python/dist/interpolant-0.2.2-py3-none-*.whl
 ```
 
 That wheel is the whole product: nothing else is fetched and nothing is
@@ -1676,7 +1676,8 @@ as that API's own error. Nothing was denied and nothing is in the decision log
 to explain it, because from the guard's side each call was allowed and
 answered.
 
-So name what the server needs:
+So name what the server needs — and for a credential, name **where it comes
+from** rather than writing it here:
 
 ```json
 "servers": {
@@ -1684,45 +1685,81 @@ So name what the server needs:
     "command": "/usr/local/bin/github-mcp-server",
     "args": ["stdio"],
     "env": {
-      "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_…",
+      "GITHUB_PERSONAL_ACCESS_TOKEN": "$env:GITHUB_TOKEN",
       "GITHUB_HOST": "https://github.example.com"
     }
   },
   "books": {
     "command": "python3",
     "args": ["/srv/books_server.py"],
-    "env": { "BOOKS_API_KEY": "…", "BOOKS_BASE_URL": "https://books.internal" }
+    "env": {
+      "BOOKS_API_KEY": "$file:/run/secrets/books_api_key",
+      "BOOKS_BASE_URL": "https://books.internal"
+    }
   }
 }
 ```
 
-In a container, write those values in at deploy time from your secret store
-(`modal.Secret`, a Kubernetes secret, whatever you use) rather than committing
-them: `guard.json` is a config file, and the guard reads it as one. Four
-things worth knowing about where that leaves you:
+### Where a credential may come from
 
-* **They are not in the agent's environment, and never in a reply to it.**
-  The server is a child of the guard, and the agent only ever speaks MCP to
-  the guard.
-* **But they are in `guard.json`, on disk, in plain text.** An agent that can
-  read files in the project can read that file — a coding agent can. File
-  permissions are what protect it, not the architecture, and in the MCP
-  topology the agent's client starts the guard anyway, so the guard cannot
-  hold a secret the agent lacks (§5). Where custody has to hold against the
-  agent itself, use the direct path, where the guard is the parent.
-* **It is a file and a process environment, not a vault.** Moving these into
-  the guard's secret store is milestone 7 (`secrets move`), which is not
-  built; so does `doctor`, which reports secret-shaped
-  variable names in the environment it runs in.
-* **`interpolant doctor` starts every configured server and shakes hands with
-  it**, so a server that cannot run, or that exits because a variable is
-  missing, is a `BAD` line before a client ever connects — with the server's
-  own stderr quoted and its `env` block named. `doctor --no-servers` skips
-  that if you do not want the processes started.
+**[built]** A value in an `env` block may be the value, or it may say where
+the value is. `guard.json` is a config file in the project: a credential
+written in it is a credential an agent that can read files can read, and
+that is the one thing this program exists to prevent. So:
 
-`mcp-guard` also says at start-up when a server's `env` block names nothing,
-because "it inherits whatever started the guard" is a fine answer on a laptop
-and almost never the one you want in a container.
+| Written as | Read from | Use it when |
+| --- | --- | --- |
+| `$env:NAME` | the guard's own environment | a platform secret: `modal.Secret`, a Kubernetes secret, `systemd` `LoadCredential`, your CI's secret store |
+| `$file:/path` | a file, which **must be readable by its owner alone** | the agent runs as another user, or your platform mounts secrets as files |
+| `$keychain:SERVICE` | the OS keychain (`security` on macOS, `secret-tool`/libsecret elsewhere) | a laptop, where the alternative is a file in a repository |
+| `$plain:VALUE` | the value itself, said deliberately | it is not a credential but is named like one |
+| anything else | the value itself | it is not a credential: a base URL, a log level |
+
+Four things this does and does not do, stated exactly:
+
+* **The value never appears in a report, a log line or an error.** Everything
+  that fails names the variable and the source and stops there.
+* **`$env:` keeps the credential out of the file; it does not keep it from a
+  process that can read the guard's environment.** On the direct path the
+  guard is the parent, so `interpolant run` strips every variable your `env`
+  blocks read with `$env:` out of the agent's environment — the same thing it
+  does for `GUARD_CRED_*`, and it prints what it kept out. **In the MCP
+  topology the agent's client starts the guard**, so the guard's environment
+  *is* the agent's and there is nothing to strip; `run` warns when it sees
+  this. `$file:`, on a file only the guard's user can read, is the source
+  that holds there — as is running the agent and the guard in separate
+  containers ([MODAL.md](MODAL.md) §1).
+* **The server itself gets the value, because it has to.** The guard puts it
+  in that child process's environment. What these sources change is what is
+  *written down*, not what a running process holds.
+* **A source that cannot be read is a guard that does not start.** Fail
+  closed: a server handed the literal text `${env:TOKEN}` as its token runs
+  perfectly and fails every call, which is worse than not starting.
+
+`interpolant doctor` reports a credential written in plain text as **BAD**,
+by name, with the sources it could use instead. It decides from the variable's
+*name* — `TOKEN`, `SECRET`, `PASSWORD`, `APIKEY`, `API_KEY`, `CREDENTIAL`,
+`PRIVATE_KEY`, `ACCESS_KEY`, `AUTH`, `KEY`, and `PAT` as a whole word — and
+says so in the finding, so it is predictable. `$plain:` is how you say that
+one of those is not a credential. `init` says the same thing at the moment it
+copies your client's entry, and `mcp-guard` warns at start-up; the guard does
+**not** refuse, because a release that refused would stop every project set
+up the way the last one documented.
+
+Two more things `doctor` does here, both from §33:
+
+* **It starts every configured server and shakes hands with it**, so a server
+  that cannot run, or that exits because a variable is missing, is a `BAD`
+  line before a client ever connects — with the server's own stderr quoted
+  and its `env` block named. `doctor --no-servers` skips that if you do not
+  want the processes started.
+* **It says when a server's `env` block names nothing**, because "it inherits
+  whatever started the guard" is a fine answer on a laptop and almost never
+  the one you want in a container. `mcp-guard` says it too, at start-up.
+
+Still not built, and worth knowing: the guard has no vault of its own.
+`secrets move` — the guard holding a server's credential and handing it over
+per call — is milestone 7, and is not built.
 
 ### Enforced or observed, per server
 
