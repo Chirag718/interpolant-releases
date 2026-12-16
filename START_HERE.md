@@ -1,0 +1,171 @@
+# Interpolant — start here
+
+A permission layer for AI agents. The agent asks; the guard decides, holds
+the credentials, and writes down what happened.
+
+Last updated **2026-12-15**. The full contract is
+[`CUSTOMER_INTERFACE.md`](CUSTOMER_INTERFACE.md) (long, and the only thing
+your code should rely on). This page is the short version: what it does, how
+to see it work in fifteen minutes, and what we need from you.
+
+---
+
+## The idea, in four sentences
+
+An agent never holds a credential. It makes an ordinary HTTP call, or an MCP
+tool call, to a guard running beside it; the guard decides whether that exact
+action is allowed, attaches the credential itself, and forwards it. The
+decision is a policy you write plus a company **ceiling** that the policy
+cannot exceed — `forbid` always beats `permit` — and the task's own scope,
+so a job scoped to one account cannot touch another even when the policy
+would allow it. Every decision is appended to a hash-chained log.
+
+What that buys you: **a credential an agent cannot leak, because it never has
+it**, and a boundary that is configuration rather than code.
+
+---
+
+## Fifteen minutes to a real decision
+
+Needs Python 3.9+ and the GitHub CLI, signed in.
+
+```bash
+# 1. Install. One line for your platform; nothing else is needed.
+python3 -m venv .venv && . .venv/bin/activate
+
+# Linux x86-64 -- any current Modal image
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl
+
+# ...or macOS arm64
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-macosx_11_0_arm64.whl
+
+interpolant --version
+
+# 2. Set your project up. This finds your agent's MCP config, copies every
+#    file it will change, and points the agent at the guard.
+interpolant init                 # --direct if your agent has no MCP servers
+
+# 3. Check the environment before trusting it.
+interpolant doctor
+
+# 4. Run the agent under a task token, scoped to one account.
+interpolant run --scope account_id=ACME --user alice@acme.com --role analyst \
+    -- python your_agent.py
+
+# 5. Read what it decided. `logcheck` re-walks the hash chain with no access
+#    to keys, credentials or policies -- which is what makes it something an
+#    auditor can run.
+interpolant report
+interpolant-logcheck .interpolant/decisions.jsonl
+interpolant-dashboard .interpolant/decisions.jsonl -o report.html
+```
+
+`init` starts in **observe** mode: everything is recorded, nothing is
+blocked. Run your real workload, read the log, then turn enforcement on when
+the log stops surprising you. That order is the point —
+[§7](CUSTOMER_INTERFACE.md#7-observe-then-enforce).
+
+---
+
+## What is built, and what is not
+
+Honest, because you are going to find out either way.
+
+| | |
+| --- | --- |
+| **Built and usable** | Install and project setup; both ways in (MCP proxy, or direct SDK); task scope and identity; policy and ceiling; observe-then-enforce; credential custody; your own systems as configuration, over HTTP **or MCP**; the decision log and `logcheck`; `doctor`; `undo` |
+| **Built, with a caveat** | Approvals work, but can only be answered at a terminal — a cloud container has no `/dev/tty`, so a held action there cannot be answered yet |
+| **Not built** | The **live dashboard** (today's is a static page); **spending and usage limits**; a **kill switch** |
+| **Never run against a real API** | Every connector. Google Drive is written and waiting on an OAuth client; Salesforce is written and waiting on one `tools/list` call. See below |
+
+That last row is the one to take seriously. The guard's own decision path is
+heavily tested; what has never happened is a real credential reaching a real
+vendor API through it.
+
+---
+
+## Credentials
+
+Sign-in, token storage and refresh are a **self-hosted
+[Nango](https://www.nango.dev)** in *your* environment — not ours, and not
+hand-pasted tokens. It covers all four of your systems: Google Drive,
+SharePoint, Salesforce, ServiceTitan.
+
+Three properties worth knowing, because they are structural rather than
+promised:
+
+- **The guard never asks Nango for the refresh token.** It asks for an access
+  token and nothing else, so the refresh token stays in Nango's database and
+  never enters the guard's process. Two tests hold that — one on the URL
+  built, one on the bytes a stand-in Nango received.
+- **No agent ever sees a credential**, including Nango's own secret key.
+  `interpolant run` strips them from the environment it hands the agent.
+- **One Nango instance for your company**, holding one *connection* per end
+  customer. Not one instance each, and never one shared with another
+  Interpolant customer — the boundary Nango claims is between connections,
+  not between accounts.
+
+Detail, including the four-system table and what to settle before you deploy:
+[§8b](CUSTOMER_INTERFACE.md#8b-credentials-from-a-self-hosted-nango).
+
+**Already have a proxy and a credential sidecar?** Then you do not need most
+of this — [§8a](CUSTOMER_INTERFACE.md#8a-if-you-already-run-a-proxy-and-a-credential-sidecar)
+is written for exactly that case and says where the guard still insists.
+
+---
+
+## Adding your own systems
+
+Your systems are configuration, not code. Declare the actions, say which
+scope keys each carries, and map them — to HTTP routes, or to an MCP server's
+tools:
+
+```json
+"mcp": {
+  "salesforce": {
+    "host": "api.salesforce.com",
+    "endpoint": "/platform/mcp/v1/platform/sobject-reads",
+    "tools": [
+      { "action": "salesforce.object.schema",
+        "tool": "getObjectSchema",
+        "arguments": { "sobjectType": "{sf_object}" } }
+    ]
+  }
+}
+```
+
+A tool with no entry **cannot be called**, whatever the server advertises,
+and every argument is built by the guard from the action it already decided
+about — nothing the agent sent can reach one.
+
+Worked examples for ServiceTitan, SharePoint via Graph, and Salesforce ship
+in the wheel. [§9b](CUSTOMER_INTERFACE.md#9b-add-your-own-system-declared-actions).
+
+---
+
+## Two things we need from you
+
+1. **A Google OAuth client marked as an AI agent**, and the Drive MCP API
+   enabled (`drive.googleapis.com` and `drivemcp.googleapis.com`). Then the
+   first real Drive call happens.
+   [§9](CUSTOMER_INTERFACE.md#9-real-connectors) has the exact settings; the
+   test itself is written and we will send it with the client details.
+2. **One `tools/list` call against your Salesforce Developer Edition org.**
+   This settles two things we are currently guessing: the real argument names
+   for the tools, and whether an `mcp_api` token reaches the read-only
+   `platform/sobject-reads` server, given that Nango's integration authorises
+   `sobject-all`. We will send you a two-command script and the exact
+   Salesforce setup, including the two propagation delays that look like
+   broken configuration and are not.
+
+---
+
+## Where to go next
+
+| | |
+| --- | --- |
+| The contract, in full | [`CUSTOMER_INTERFACE.md`](CUSTOMER_INTERFACE.md) |
+| Running beside agents on Modal | [`MODAL.md`](MODAL.md) |
+
+Tell us where this is wrong. The fastest way to find a gap in a permission
+layer is to point a real agent at it.
