@@ -44,7 +44,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     # The wheel is a release asset, not a PyPI package. One line, no
     # toolchain; `manylinux_2_28` covers every current Modal image.
-    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl")
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")
 )
 
@@ -144,10 +144,59 @@ note that it is **not enforced on `unencrypted_ports`**, so use
 credentials for and blocks the rest.
 
 The cost is that the guard's address is a tunnel hostname rather than a
-private one. **Modal documents no private container-to-container address**:
-connections to private and link-local ranges are dropped whatever the routes
-say, so guard traffic leaves and re-enters over a public hostname either way.
-The client token and the policy are what protect it, not the network's shape.
+private one: between two *Sandboxes*, connections to private and link-local
+ranges are dropped whatever the routes say, so guard traffic leaves and
+re-enters over a public hostname. The client token and the policy are what
+protect it, not the network's shape. §1b avoids the public hostname entirely,
+at the price of an alpha API.
+
+### 1b. The guard as a Sidecar, if you can live with an alpha API
+
+**[the tightest shape Modal documents, and the newest]** A Sandbox can be
+created with **Sidecars**: further containers on an internal bridge network,
+each reachable from the main container *by name*, with the hostnames written
+into `/etc/hosts`. Two things Modal documents about them matter here, and they
+are exactly the two this page previously said were missing:
+
+* **Traffic between the main container and a Sidecar is not subject to the
+  Sandbox's `OutboundPolicy`.** So the agent can reach the guard under a
+  terminating `any().block()` with no route naming it -- the allowlist is
+  empty, and the only thing the agent can reach is the guard.
+* **A Sidecar's own outbound traffic is its own.** The guard reaches Google
+  without the agent's fence applying to it, and without a public hostname for
+  the agent to dial.
+
+A Sidecar is isolated from the main container by the same boundary as a
+separate Sandbox (gVisor or a VM, by runtime), so this is not "both in one
+container" with a nicer name.
+
+```python
+# The guard runs as a Sidecar named `guard`; the agent reaches it at
+# http://guard:8080 over the internal bridge, and nothing else at all.
+sb = modal.Sandbox.create(
+    "python", "/agent/agent.py",
+    app=app,
+    image=agent_image,
+    outbound_policy=modal.OutboundPolicy(routes=[modal.OutboundRoute.any().block()]),
+    secrets=[modal.Secret.from_name("interpolant-client-token")],
+    env={"INTERPOLANT_URL": "http://guard:8080"},
+    # Check the current signature: the Sidecar API is in public alpha and
+    # named `modal.experimental` in some SDK versions.
+    sidecars=[modal.Sidecar(name="guard", image=image, ...)],
+)
+```
+
+The guard is off loopback here, so `GUARD_CLIENT_TOKEN` is required exactly as
+in §1, and the bridge is a network the agent shares with the guard rather than
+a private channel to it: the token and the policy are still what protect the
+guard, not the shape.
+
+**The caveat is the API, not the shape.** Modal describes Sidecars as public
+alpha and experimental, and the parameter names above are from the guide
+rather than from a run of ours. Read
+[Sandbox Sidecars](https://modal.com/docs/guide/sandbox-sidecars) and check the
+signature before you build on it. If you want no alpha in the path, use §1:
+the cost is one public hostname in the agent's allowlist.
 
 ### Keep the log
 
@@ -180,7 +229,7 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl")
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")     # your ceiling, policy and scope
 )
 
@@ -283,8 +332,10 @@ around a gap:
 * **Whether two long-lived processes in one Sandbox share localhost.** Modal
   documents `sb.exec(...)` and a long-lived entrypoint, but neither
   concurrent `exec` nor a shared network namespace between those processes.
-* **A private container-to-container address.** Not documented. The only
-  documented addresses are public tunnel hostnames.
+* **A private container-to-container address between a Sandbox and a
+  *Function*.** Not documented; between a Sandbox and its own **Sidecars** it
+  now is (§1b), on an internal bridge with name-based addressing. For anything
+  else the only documented addresses are public tunnel hostnames.
 
 A Modal **Proxy** gives static egress IPs and works with both Functions and
 Sandboxes, but it is for reaching *your* network from Modal, not for one

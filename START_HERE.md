@@ -34,10 +34,10 @@ Needs Python 3.9 or newer. Nothing else -- no GitHub access, no toolchain.
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64 -- any current Modal image
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
 
 # ...or macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
 
 interpolant --version
 
@@ -45,7 +45,9 @@ interpolant --version
 #    file it will change, and points the agent at the guard.
 interpolant init                 # --direct if your agent has no MCP servers
 
-# 3. Check the environment before trusting it.
+# 3. Check the environment before trusting it. This runs the guard's own
+#    start-up validation too, so a project `doctor` passes is one the guard
+#    starts on.
 interpolant doctor
 
 # 4. Run the agent under a task token, scoped to one account.
@@ -67,6 +69,18 @@ has to proxy under one name per server — so **an agent that looks its tools
 up by name needs the `__` suffix**. And it names the policy directory it
 made: `acknowledge`, `report` and the rest read your project's config and use
 it, so you do not pass `--policies` on a project you ran `init` in.
+
+**If your agent has MCP servers, check what each one is given.** `init`
+copies your client's server entries into `guard.json` *verbatim*, and from
+then on the guard starts each server -- so a server gets the guard's own
+environment plus exactly what its `env` block names, and nothing from
+whatever used to start it. A value like `${env:GITHUB_TOKEN}` was expanded by
+your MCP client, not by the guard, and reaches the server as that literal
+text. Get this wrong and nothing looks wrong: the server starts, the
+handshake works, the guard prints `ENFORCING`, and every call fails *inside
+the server* as that API's own error. `interpolant doctor` starts each
+configured server and shakes hands with it, which is what catches this --
+[§9a](CUSTOMER_INTERFACE.md).
 
 `init` starts in **observe** mode: everything is recorded, nothing is
 blocked. Run your real workload, read the log, then turn enforcement on when

@@ -32,10 +32,10 @@ One line, per platform. Both carry compiled binaries; no toolchain needed.
 
 ```bash
 # Linux x86_64 (this is what Modal images are)
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
 
 # macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
 ```
 
 Check it: `interpolant --version`.
@@ -70,6 +70,27 @@ interpolant init --direct # the agent calls HTTP APIs through the SDK instead
 2. **It starts in `"mode": "shadow"`** — observe. Everything is recorded,
    **nothing is blocked**. That is deliberate. Do not switch to `enforce`
    until the log has been read.
+
+### Each server's environment is yours to supply
+
+`init` copies the agent's MCP server entries into `guard.json` **verbatim**.
+From then on the guard starts each server, so the server gets the guard's own
+environment plus exactly what its `env` block names — and **not** the
+environment of whatever started it before.
+
+Check every entry under `"servers"` before the first run:
+
+* A value like `${env:GITHUB_TOKEN}` or `${input:token}` was expanded by the
+  MCP client, not by the guard. Replace it with the real value from your
+  secret store at deploy time.
+* A server that relied on a variable being exported in somebody's shell needs
+  that variable named in `env`, because in a container nothing exports it.
+
+Get this wrong and nothing looks wrong: the server starts, the handshake
+works, the guard prints `ENFORCING`, and every call fails inside the server as
+that API's own error, with nothing in the decision log to explain it.
+`interpolant doctor` starts each configured server and shakes hands with it,
+so run it and read those lines.
 
 ---
 
@@ -231,7 +252,7 @@ tool also needs a `routes` entry for its action.
 }
 ```
 
-CUSTOMER_INTERFACE.md section 9b carries the full Salesforce example, including why `soqlQuery` is deliberately left undeclared.
+`guard/policies/examples/salesforce/` is a working example.
 
 ### A mapping is an allowlist
 
@@ -269,7 +290,12 @@ $EDITOR .interpolant/policies/declared-actions.json
 #    It refuses to pin a file that does not parse.
 interpolant acknowledge servicetitan.job.read --repin-actions
 
-# 3. See what the guard thinks of the project.
+# 3. See what the guard thinks of the project. This runs the guard's own
+#    start-up validation, including resolving every tool target in `tools`
+#    against the routes the bundle declares -- so a bundle `doctor` passes
+#    is a bundle the guard starts on. Fix anything it marks BAD before you
+#    start a client: a guard that exits at start-up looks, to an MCP client,
+#    exactly like a connection that closed.
 interpolant doctor
 
 # 4. Lift the ceiling. It prints the exact Cedar it would append and writes
@@ -342,7 +368,7 @@ Read the reason; they are specific on purpose.
 
 | Reason | What to do |
 | --- | --- |
-| `out_of_task_scope` + `unbound_scope_keys` | the task did not bind a key the action carries. The message names it and gives the exact `--scope key=<value>` to add. |
+| `out_of_task_scope` + `unbound_scope_keys` | the task did not bind a key the action carries. The message names it and gives the exact `--scope key=<value>` to add; `interpolant report` names it too, under "Denied for want of a binding". |
 | `the policy does not permit <action> here` | add a `permit` to the workflow policy. The ceiling is not the problem. |
 | `<action> is outside the organisation's ceiling` | `interpolant acknowledge <action>`. |
 | `<action> is not an action the guard knows` | no route or tool mapping reaches it — section 6. |
@@ -366,5 +392,5 @@ State this plainly to whoever asked you; do not imply otherwise.
   container does not have.
 - A live Nango has never been tested end to end.
 
-`CUSTOMER_INTERFACE.md`, in this repository, is the only contract to build
-against. If something is not in it, do not rely on it.
+`STATUS.md` in the source repo is kept honest about real / mocked / planned.
+`CUSTOMER_INTERFACE.md` is the only contract to build against.

@@ -80,12 +80,12 @@ No GitHub account, no repository access and no toolchain:
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64: manylinux_2_28 -- Debian 10+, Ubuntu 18.10+, RHEL 8+, Modal
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl
 
 # macOS arm64: Apple silicon, macOS 11+
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.1/interpolant-0.2.1-py3-none-macosx_11_0_arm64.whl
 
-interpolant --version          # interpolant 0.1.0
+interpolant --version          # interpolant 0.2.1
 ```
 
 There is no wheel for Windows, Linux arm64 or Intel macOS. `pip` reports no
@@ -107,7 +107,7 @@ What that run last produced, verified rather than intended:
 ```
 run       49689056317  (commit 4b692d7, 2026-12-16)
 platform  manylinux_2_28_x86_64  (the programs import GLIBC_2.28; the tag says so)
-built     interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
+built     interpolant-0.2.1-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
 install   PASS -- 26 checks, on Debian 12 (glibc 2.41)
 ```
 
@@ -151,7 +151,7 @@ gh run download <run-id> --repo Chirag718/interpolant \
 
 python3 -m venv .venv && . .venv/bin/activate
 pip install dist/interpolant-*-manylinux*_x86_64.whl
-interpolant --version          # interpolant 0.1.0
+interpolant --version          # interpolant 0.2.1
 ```
 
 **Artifacts expire** (90 days by default) and a release asset does not, so once
@@ -159,7 +159,7 @@ a version is tagged, prefer the release:
 
 ```bash
 gh release list --repo Chirag718/interpolant --limit 5
-gh release download v0.1.0 --repo Chirag718/interpolant \
+gh release download v0.2.1 --repo Chirag718/interpolant \
    --pattern '*manylinux*_x86_64.whl' --dir dist
 ```
 
@@ -178,7 +178,7 @@ programs with `cargo build --release`.
 # in a checkout of this repository
 source guard/scripts/env.sh                # puts cargo on PATH
 sdk/python/scripts/build_wheels.sh         # -> sdk/python/dist/*.whl
-pip install sdk/python/dist/interpolant-0.1.0-py3-none-*.whl
+pip install sdk/python/dist/interpolant-0.2.1-py3-none-*.whl
 ```
 
 That wheel is the whole product: nothing else is fetched and nothing is
@@ -517,6 +517,35 @@ this in the log:
 ```
 denied: this workflow does not bind this action to the task, so nothing narrows it
 ```
+
+**Which key.** An action carries one or more scope keys, and usually only one
+of them is the one nobody bound -- so that sentence alone sent a reader to
+re-read the whole action. The decision line now carries the keys as well, in
+`unbound_scope_keys`, and all three places you might be looking name them:
+
+```
+$ interpolant report --each
+  #    action                        verdict        why
+  1    invoice.read account_id=…     deny_scope     denied: this workflow does not bind this
+                                                    action to the task…; unbound: account_id, path
+
+$ interpolant report
+  Denied for want of a binding
+    account_id        invoice.read
+    path              invoice.read
+```
+
+and the refusal your agent is given says it too, with the flag:
+
+```
+invoice.read is outside this task's scope: this workflow does not bind "account_id" and
+"path" to the task, so nothing narrows it. Add those keys to the workflow's scope file,
+and pass --scope account_id=<value> --scope path=<value> to `interpolant run`.
+```
+
+The keys are safe to print because they come from the action vocabulary and
+your declarations file, both read at start-up -- never from the request. (That
+is also why the log's `note` stays a fixed string: see §13.)
 
 This used to be a start-up failure instead: the guard would not run until
 every action the schema named was bound, so adding an action to the
@@ -1622,6 +1651,79 @@ one as a child process, offers their tools as `<server>__<tool>`, and
 }
 ```
 
+### The environment a server is started with
+
+**Read this before you deploy a proxied server into a container.** It is the
+one thing about this path that fails quietly.
+
+The guard starts each server as its own child process, so the server gets
+**the guard's own environment, plus exactly what that server's `env` block
+names**. What it does *not* get is the environment of whatever used to start
+it:
+
+* A desktop MCP client started the server with the client's environment and
+  expanded placeholders like `${env:GITHUB_TOKEN}` or `${input:token}` itself.
+  The guard does neither. `interpolant init` copies your client's entry
+  **verbatim**, so a placeholder arrives at the server as that literal text.
+* In a container the guard's environment is whatever the container was
+  started with. A secret attached to a different container, or exported in
+  the shell you built the image from, is not there.
+
+The failure this produces looks like nothing is wrong. The server is a
+process and starts fine; the MCP handshake succeeds; the tool list arrives;
+the guard prints `ENFORCING`; and then every call fails *inside the server*,
+as that API's own error. Nothing was denied and nothing is in the decision log
+to explain it, because from the guard's side each call was allowed and
+answered.
+
+So name what the server needs:
+
+```json
+"servers": {
+  "github": {
+    "command": "/usr/local/bin/github-mcp-server",
+    "args": ["stdio"],
+    "env": {
+      "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_…",
+      "GITHUB_HOST": "https://github.example.com"
+    }
+  },
+  "books": {
+    "command": "python3",
+    "args": ["/srv/books_server.py"],
+    "env": { "BOOKS_API_KEY": "…", "BOOKS_BASE_URL": "https://books.internal" }
+  }
+}
+```
+
+In a container, write those values in at deploy time from your secret store
+(`modal.Secret`, a Kubernetes secret, whatever you use) rather than committing
+them: `guard.json` is a config file, and the guard reads it as one. Four
+things worth knowing about where that leaves you:
+
+* **They are not in the agent's environment, and never in a reply to it.**
+  The server is a child of the guard, and the agent only ever speaks MCP to
+  the guard.
+* **But they are in `guard.json`, on disk, in plain text.** An agent that can
+  read files in the project can read that file — a coding agent can. File
+  permissions are what protect it, not the architecture, and in the MCP
+  topology the agent's client starts the guard anyway, so the guard cannot
+  hold a secret the agent lacks (§5). Where custody has to hold against the
+  agent itself, use the direct path, where the guard is the parent.
+* **It is a file and a process environment, not a vault.** Moving these into
+  the guard's secret store is milestone 7 (`secrets move`), which is not
+  built; so does `doctor`, which reports secret-shaped
+  variable names in the environment it runs in.
+* **`interpolant doctor` starts every configured server and shakes hands with
+  it**, so a server that cannot run, or that exits because a variable is
+  missing, is a `BAD` line before a client ever connects — with the server's
+  own stderr quoted and its `env` block named. `doctor --no-servers` skips
+  that if you do not want the processes started.
+
+`mcp-guard` also says at start-up when a server's `env` block names nothing,
+because "it inherits whatever started the guard" is a fine answer on a laptop
+and almost never the one you want in a container.
+
 ### Enforced or observed, per server
 
 A server is enforced when the guard has an **argument mapping** for it. The
@@ -2242,6 +2344,7 @@ before it goes and a completion line after, so one call is two rows.
 ```bash
 interpolant doctor
 interpolant doctor --no-network
+interpolant doctor --no-servers
 interpolant doctor --probe <ip:port>
 ```
 
@@ -2250,14 +2353,25 @@ not "does it work in my shell" — because a guard that runs perfectly from a
 terminal can fail under a GUI client, which reports only that the
 connection closed.
 
-It checks the config, the policy bundle and its pinned digests, **the
-attestation (exactly as the guard verifies it)**, the host key and its file
-mode, the task token, the log and ledger, secret-shaped variable names in
+It checks the config, the policy bundle and its pinned digests, **every
+configured MCP server, by starting it and shaking hands with it** (§9a; use
+`--no-servers` to skip that), **the guard's
+own start-up validation of that bundle** -- the policy against the schema, and
+every declared tool mapping resolved against the routes the bundle declares --
+**the attestation (exactly as the guard verifies it)**, the host key and its
+file mode, the task token, the log and ledger, secret-shaped variable names in
 the environment (names only), and outbound network access.
 
 `doctor` passing and the guard starting are the same statement, and there is
-a test that says so. Exit 0 if nothing is broken, 1 otherwise; warnings do
-not fail it.
+a test that says so. It is one function (`guard::validate_bundle`) that both
+`doctor` and the guard call, rather than two lists kept in step by hand. That
+is not how it started: `doctor` used to stop at "the bundle loads", and a
+`tools` mapping whose target did not resolve passed `doctor` and then stopped
+the guard -- which an MCP client reports as nothing but a closed connection.
+If you are reading this because that happened to you, it is fixed in 0.2.1,
+and `doctor` now names the tool and the target.
+
+Exit 0 if nothing is broken, 1 otherwise; warnings do not fail it.
 
 ---
 
