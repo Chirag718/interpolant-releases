@@ -6,6 +6,18 @@ the credentials, and writes down what happened.
 **This repository holds releases and documentation only. There is no source
 code here.** Each release attaches one wheel per platform.
 
+## Setting it up with a coding agent
+
+`AGENTS.md` (or `CLAUDE.md`, the same content under the name Claude Code
+looks for) is the whole setup written for an agent to follow: install, the
+command sequence, how to declare your own systems, what every denial means,
+and the two rules it must not break. Drop one in your project root and say:
+
+> Read CLAUDE.md and set this project up behind Interpolant. Start in
+> observe mode, run our agent once, and show me the report.
+
+`START_HERE.md` is the same ground written for a person.
+
 ## Install
 
 One line, for your platform. Nothing else is needed — the wheel carries the
@@ -15,19 +27,19 @@ compiled programs, and the Python package has no dependencies.
 any current Modal image):
 
 ```bash
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-manylinux_2_28_x86_64.whl
 ```
 
 **macOS arm64** (Apple silicon, macOS 11+):
 
 ```bash
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-macosx_11_0_arm64.whl
 ```
 
 Then:
 
 ```bash
-interpolant --version          # interpolant 0.1.0
+interpolant --version          # interpolant 0.2.0
 interpolant doctor             # checks the environment, exits non-zero if broken
 ```
 

@@ -8,19 +8,33 @@ repository.
 Two shapes. The choice between them is about **egress**, not convenience, so
 the one that actually restricts an agent comes first.
 
+> **Read this before choosing: an agent in a Modal Function cannot be
+> restricted.** Modal's egress controls -- `outbound_policy`, `block_network`,
+> the deprecated allowlists -- are parameters of **`modal.Sandbox`**, and
+> Modal's reference documents no equivalent on `@app.function`. An earlier
+> version of this page recommended two Functions *and* told you to put an
+> outbound policy on one of them. Those do not compose, and the design partner
+> who tried it was right to say so. If you need the agent held to the guard,
+> **the agent runs in a Sandbox.** If it runs in a Function, the guard is an
+> accurate record of what the agent did through it and **not** a restraint on
+> what else it could reach -- which may be a fine trade, but make it knowingly.
+
 ---
 
-## 1. The guard as its own service, the agent in its own container
+## 1. The agent in a restricted Sandbox, the guard as its own service
 
-**[works today]** The deployment to use. It is the only one that can hold an
-agent to zero egress, for a reason worth understanding rather than
-working around: in one container the agent and the guard share a network
-namespace and therefore **one outbound policy**, and the guard has to reach
-Google. So a sidecar guard is an accurate record of what the agent did through
-it, and not a restraint on what else the agent could reach.
+**[works today, and is the only shape that restricts the agent]**
 
-Two containers separate those: the agent's policy allows the guard and nothing
-else, and the guard's allows the providers and nothing else.
+The asymmetry is the whole design: **you restrict the part you do not trust.**
+The agent is the untrusted party, so it runs in a Sandbox whose outbound
+policy allows exactly one destination -- the guard -- and blocks everything
+else. The guard is your own program holding your own credentials, so it runs
+as an ordinary service and its egress does not have to be fenced for the
+agent's containment to hold.
+
+In one container the agent and the guard would share a network namespace and
+therefore one policy, and the guard has to reach Google; two containers
+separate those.
 
 ```python
 import modal
@@ -28,7 +42,9 @@ import modal
 app = modal.App("guarded-agents")
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("interpolant")
+    # The wheel is a release asset, not a PyPI package. One line, no
+    # toolchain; `manylinux_2_28` covers every current Modal image.
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")
 )
 
@@ -68,8 +84,70 @@ right to ask — the policy still decides every request — and it is not a
 substitute for the network rules in §3, which are what stop anything else
 reaching the address at all.
 
-The agent's container then gets `INTERPOLANT_URL` pointing at the guard's web
-endpoint and the same client token, and **no provider credential at all**.
+### The agent: a Sandbox that can reach the guard and nothing else
+
+This is the half that does the restraining, and it is a Sandbox precisely
+because a Function cannot carry an outbound policy.
+
+```python
+@app.function(image=image, secrets=[modal.Secret.from_name("interpolant-client-token")])
+def run_one_job(task: str):
+    import modal
+
+    # The guard's own web endpoint. Public, and that is what the client token
+    # is for -- see section 3a. The agent gets the token and NO provider
+    # credential of any kind.
+    guard_url = guard.get_web_url()                     # https://<org>--...modal.run
+    guard_host = guard_url.removeprefix("https://").split("/")[0]
+
+    sb = modal.Sandbox.create(
+        "python", "/agent/agent.py",
+        app=app,
+        image=agent_image,
+        # THE RESTRAINT. One destination, matched by SNI, then everything
+        # else blocked. Under a terminating `any().block()` a name cannot even
+        # be resolved unless a route mentions it, so this is also a DNS fence.
+        outbound_policy=modal.OutboundPolicy(
+            routes=[
+                modal.OutboundRoute.tls(domains=[guard_host]),
+                modal.OutboundRoute.any().block(),
+            ],
+        ),
+        secrets=[modal.Secret.from_name("interpolant-client-token")],
+        # The agent is told where the guard is; it is given nothing to reach
+        # a provider with.
+        env={"INTERPOLANT_URL": guard_url, "INTERPOLANT_TASK": task},
+    )
+    sb.wait()
+```
+
+Check the API against
+[Modal's outbound-policy guide](https://modal.com/docs/guide/outbound-policies)
+before you copy this: `outbound_cidr_allowlist` and `outbound_domain_allowlist`
+are deprecated in favour of `outbound_policy`, and
+`modal.experimental.OutboundPolicy` is documented for removal in SDK 1.8.0.
+
+**What this does and does not prove.** The agent can open exactly one
+destination. It still has whatever the guard will do for it -- that is the
+policy's job, not the network's -- and the guard's own egress is unrestricted,
+because the guard is your program holding your credentials rather than the
+thing being contained. If you want the guard fenced too, run it in a Sandbox
+as well (section 1a).
+
+### 1a. Both in Sandboxes, if the guard must be fenced too
+
+Run the guard as a Sandbox entrypoint with `encrypted_ports=[8080]`, read its
+address from `sb.tunnels()[8080].url`, and name that host in the agent's TLS
+route. Modal documents `inbound_cidr_allowlist` to limit who may connect --
+note that it is **not enforced on `unencrypted_ports`**, so use
+`encrypted_ports`. The guard's own policy then allows the providers it holds
+credentials for and blocks the rest.
+
+The cost is that the guard's address is a tunnel hostname rather than a
+private one. **Modal documents no private container-to-container address**:
+connections to private and link-local ranges are dropped whatever the routes
+say, so guard traffic leaves and re-enters over a public hostname either way.
+The client token and the policy are what protect it, not the network's shape.
 
 ### Keep the log
 
@@ -102,7 +180,7 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("interpolant")                 # or .add_local_file(<your wheel>)
+    .pip_install("https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl")
     .add_local_dir("policies", "/policies")     # your ceiling, policy and scope
 )
 
@@ -169,16 +247,48 @@ the last route is a block-everything default. See
 `outbound_domain_allowlist` parameters, so check the current signature there
 rather than copying an example from elsewhere.
 
-The shape to aim for, with the two containers of §1:
+**An outbound policy is a `modal.Sandbox` parameter.** Modal's reference
+documents no egress control on `@app.function` at all -- not `outbound_policy`,
+not `block_network`, not the deprecated allowlists. So the table below applies
+only to containers that are Sandboxes, and that is why §1 puts the agent in
+one.
 
-| Container | Outbound policy |
-|---|---|
-| the agent's | the guard's address only, then `OutboundRoute.any().block()` |
-| the guard's | the providers it holds credentials for, then `any().block()` |
+| Container | Must be | Outbound policy |
+|---|---|---|
+| the agent's | a **Sandbox** | the guard's host only, then `OutboundRoute.any().block()` |
+| the guard's | a Function *or* a Sandbox | unrestricted is acceptable -- it is your program holding your credentials. Fence it (§1a) if you want to, with the providers it holds credentials for, then `any().block()` |
+
+If the agent must run in a Function for some other reason, say so to
+yourself plainly: **its network is not restricted and cannot be.** The guard
+still decides every request that comes through it, every decision is still on
+the hash chain, and the agent still holds no credential -- which is most of
+the value -- but nothing stops it opening a socket somewhere else. The
+credential boundary holds; the network boundary does not exist.
 
 `block_network=True` blocks everything and **cannot be combined with an
-outbound policy**, so it is for an agent that needs no network at all —
-including no guard.
+outbound policy**, so it is for an agent that needs no network at all --
+including no guard. It is also irrevocable for that Sandbox's lifetime.
+
+### What Modal does not document, and what we have not tested
+
+Three things, stated because designing around a guess is worse than designing
+around a gap:
+
+* **Whether a policy affects loopback.** Modal says private and reserved
+  ranges "stay blocked, whatever the routes say", and separately that a policy
+  governs traffic "to destinations outside of Modal". Nothing distinguishes
+  `127.0.0.1` inside the container from egress leaving it. So the sidecar
+  shape of §2 **inside a restricted Sandbox** may or may not work. Test it
+  before you rely on it.
+* **Whether two long-lived processes in one Sandbox share localhost.** Modal
+  documents `sb.exec(...)` and a long-lived entrypoint, but neither
+  concurrent `exec` nor a shared network namespace between those processes.
+* **A private container-to-container address.** Not documented. The only
+  documented addresses are public tunnel hostnames.
+
+A Modal **Proxy** gives static egress IPs and works with both Functions and
+Sandboxes, but it is for reaching *your* network from Modal, not for one
+container reaching another, and it is a Team/Enterprise feature.
 
 ### Check the config rather than read it
 

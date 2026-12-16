@@ -18,8 +18,9 @@ Last updated: **2026-12-15**.
 >
 > **The short version of what is and is not there.** Built and usable today:
 > install, project setup, both ways of connecting an agent, task scope and
-> identity, policy, observe-then-enforce, credential custody, declared
-> actions for your own systems (§9b), the decision log and `logcheck`,
+> identity, policy, observe-then-enforce, credential custody, your own systems
+> as configuration -- over HTTP and over MCP, in both directions (§9a, §9b) --
+> the decision log and `logcheck`,
 > `doctor`, `undo`. Not built, and named in
 > [What is not here yet](#what-is-not-here-yet): **any connector against a
 > real API**, **the live dashboard** (today's is a static page), **spending
@@ -71,46 +72,105 @@ download a built one (below) or build it yourself.
 
 ### Download a built wheel
 
-Each release in this repository attaches one wheel per platform. There is
-nothing to build and no toolchain to install.
-
-**Linux x86-64** -- `manylinux_2_28`, which covers Debian 10+, Ubuntu 18.10+,
-RHEL 8+ and any current Modal image:
+**Released wheels are public, at
+[`interpolant-releases`](https://github.com/Chirag718/interpolant-releases).**
+No GitHub account, no repository access and no toolchain:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
+
+# Linux x86-64: manylinux_2_28 -- Debian 10+, Ubuntu 18.10+, RHEL 8+, Modal
 pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl
+
+# macOS arm64: Apple silicon, macOS 11+
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-macosx_11_0_arm64.whl
+
 interpolant --version          # interpolant 0.1.0
 ```
 
-**macOS arm64** -- Apple silicon, macOS 11 or newer:
+There is no wheel for Windows, Linux arm64 or Intel macOS. `pip` reports no
+matching distribution rather than falling back to a source build, which is
+the honest failure -- CI publishes no sdist for exactly that reason.
+
+The rest of this section is for people **with access to this repository**,
+who want a build newer than the last release.
+
+
+CI builds and **verifies** the Linux x86-64 wheel: it is built inside
+`manylinux_2_28` and then installed into a clean `python:3.12-slim` container
+-- a different distribution from the one it was built on, which is the only way
+the glibc tag gets tested rather than asserted -- where `verify_install.sh`
+makes a real decision on a real request against it.
+
+What that run last produced, verified rather than intended:
+
+```
+run       49689056317  (commit 4b692d7, 2026-12-16)
+platform  manylinux_2_28_x86_64  (the programs import GLIBC_2.28; the tag says so)
+built     interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl   22.3 MB
+install   PASS -- 26 checks, on Debian 12 (glibc 2.41)
+```
+
+**Use that run id**, or a later one. The workflow only fires by hand or on a
+change to `sdk/python/**`, so the newest run is not always the newest code:
+an earlier wheel can be missing a feature this page describes. Two ways to be
+sure, both cheap -- check the commit the run was built from,
 
 ```bash
+gh run view <run-id> --repo Chirag718/interpolant --json headSha -q .headSha
+```
+
+or look inside the wheel for the thing you are about to configure, which is
+what we do:
+
+```bash
+python3 - <<'EOF'
+import glob, zipfile
+z = zipfile.ZipFile(glob.glob('dist/*.whl')[0])
+b = z.read('interpolant/_bin/guard-http')
+for probe in [b'provider_config_key', b'declared_mcp_server_has_no_tool']:
+    print(probe.decode(), 'present' if probe in b else 'ABSENT')
+EOF
+```
+
+`provider_config_key` means the wheel can read credentials from Nango (§8b);
+`declared_mcp_server_has_no_tool` means it understands the `mcp` block (§9b).
+
+Needs the GitHub CLI, signed in to an account that can read this repository.
+
+**Today, take it from the workflow run.** This is the path that has actually
+been exercised:
+
+```bash
+# find a green run of the wheels workflow
+gh run list --repo Chirag718/interpolant --workflow wheels --limit 5
+
+# the wheel from one, into ./dist
+gh run download <run-id> --repo Chirag718/interpolant \
+   --name wheel-linux-x86_64 --dir dist
+
 python3 -m venv .venv && . .venv/bin/activate
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-macosx_11_0_arm64.whl
-interpolant --version
+pip install dist/interpolant-*-manylinux*_x86_64.whl
+interpolant --version          # interpolant 0.1.0
 ```
 
-What that release was verified to be, rather than intended to be:
+**Artifacts expire** (90 days by default) and a release asset does not, so once
+a version is tagged, prefer the release:
 
-```
-version   0.1.0
-linux     manylinux_2_28_x86_64  (the programs import GLIBC_2.28; the tag says so)
-          built in manylinux_2_28, then installed into a clean Debian 12
-          container -- a different distribution from the build image, which
-          is the only way the glibc tag gets tested rather than asserted.
-          PASS -- 26 checks.
-macos     macosx_11_0_arm64, built and smoke-tested on a Mac. PASS.
+```bash
+gh release list --repo Chirag718/interpolant --limit 5
+gh release download v0.1.0 --repo Chirag718/interpolant \
+   --pattern '*manylinux*_x86_64.whl' --dir dist
 ```
 
-A wheel is built for one platform at a time, because it carries native
-binaries and nothing here cross-compiles. There is no wheel for Windows,
-Linux arm64 or Intel macOS: `pip` reports no matching distribution rather
-than falling back to a source build, which is the honest failure.
+That second path is **not yet exercised**: no version has been tagged, so the
+release job has only ever been skipped. Use the run-artifact commands above
+until a tag exists.
 
-Needs Python 3.9 or newer. The Python package has no dependencies -- it
-arranges things and launches the compiled programs; it signs nothing and
-decides nothing, so it has no business pulling in a crypto library.
+macOS arm64 is built on a Mac, not in CI, so it is not a release asset yet;
+build it from a checkout as below. On any other platform there is no wheel:
+the source distribution installs the Python package alone and you build the
+programs with `cargo build --release`.
 
 ### Build it yourself
 
@@ -489,7 +549,7 @@ run.
 
 Limits today:
 * **stdio servers only.** A server configured as HTTP is refused when it is
-  opened, and says so, rather than being treated as something else.
+  opened, and named, rather than being treated as something else.
   Streamable HTTP is **[not built]**.
 * **A proxied result is passed back unscrubbed.** Harmless while the guard
   holds no credential for an MCP server; it is a real gap the day it does.
@@ -1415,7 +1475,7 @@ not ours. `interpolant token` takes the same `--scope`.
 There is no `--val` flag and there never was — the CLI takes `--scope
 key=value` and refuses anything else by name, so following this page as
 written produced `unexpected argument "--val"`. Found by writing
-the live Drive test against this page rather than against the source.
+a live Drive test against this page rather than against the source.
 
 `policies/examples/google-drive/` is a working example.
 
@@ -1584,11 +1644,88 @@ mcp-guard: OBSERVING ONLY on time, fetch -- no policy is asked and nothing
 Do not infer enforcement from the fact that the guard is in the path. Read
 that line.
 
+### Mapping your own server's tools: the `tools` block
+
+**[built]**
+
+Until recently a server the guard had no Rust mapping for was **observe-only**:
+every call on the hash chain, no policy asked about any of them. The way out
+was to port the agent to HTTP, which is the rewrite a guard is adopted to
+avoid. It is configuration now, in the same declarations file as §9b:
+
+```json
+"tools": {
+  "northwind-books": [
+    { "tool": "lookup_po",
+      "action": "northwind.po.lookup",
+      "method": "GET",
+      "target": "/northwind/clients/{clientId}/purchase-orders/{poNumber}" },
+    { "tool": "file_document",
+      "action": "northwind.document.file",
+      "method": "POST",
+      "target": "/northwind/clients/{clientId}/filed",
+      "body": ["documentId", "note"] }
+  ]
+}
+```
+
+Keyed by the **server name your `guard.json` gives**, and `tool` is the name
+the server itself lists, *before* the proxy's `<server>__` prefix.
+
+| Field | |
+| --- | --- |
+| `tool` | The tool's own name, as the server lists it. |
+| `action` | What it counts as. Checked at start-up against what `target` really routes to. |
+| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` — how the route table tells a read from a write. |
+| `target` | Where `{name}` is filled by the **tool argument** called `name`. |
+| `body` | Tool arguments copied into the request body. Everything else the agent sent is dropped. A `GET` may not use it. |
+
+**Why there is a path in here at all**, when your tool has no URL: the route
+table is the one thing that turns a request into an action and its scope
+attributes, and it stays that way. A mapping that went straight from tool
+arguments to scope keys would be a second place a scope key could come from,
+and two such places disagree eventually. So the chain is: tool argument →
+`{hole}` in `target` → the `match` of a route in `routes` → a scope key. For
+a stdio server the target is **internal and nothing is ever sent to it** — it
+is the name the policy and the route table know the action by.
+
+That also means a declared tool needs a `routes` entry for its action, which
+it would have needed anyway.
+
+### What start-up refuses
+
+The guard does not start if:
+
+- a tool's `target` **routes to a different action** than the mapping claims.
+  This is the one worth the check: a tool counting as the wrong action is the
+  mistake nobody sees, because everything still works and the policy is about
+  something else.
+- a `target` routes nowhere — it could never be called, and the message says
+  to add the route.
+- a `{hole}` names nothing that could be a tool argument, or appears twice.
+- an argument is both a hole and a `body` field. One argument goes to one
+  place, or the policy sees it twice and the two could differ.
+- `body` is used with a `GET`.
+- a server's list is empty. A server with one entry refuses every tool not
+  listed, so an empty list would refuse everything — far more often a
+  half-finished edit than an intention.
+
 ### A mapping is an allowlist
 
 A tool with no entry in the mapping **cannot be called** — not "is called
 unpoliced". A server that grows a `delete_everything` tool next week grows
-it out of reach, and the drift pin (§9) is what tells you it appeared.
+it out of reach, and the drift pin (§9) is what tells you it appeared. This
+holds for a declared mapping exactly as it does for a built-in one: once a
+server has any entry, the tools you listed are the tools there are.
+
+A server with **no** mapping at all is still observe-only, and `mcp-guard`
+says so by name at start-up, now with the one line saying what to do about it:
+
+```
+mcp-guard: OBSERVING ONLY on northwind-mail -- no policy is asked and nothing is blocked.
+mcp-guard:   To decide about northwind-mail, map its tools in `tools` in this bundle's
+             declared-actions.json. See CUSTOMER_INTERFACE.md section 9a.
+```
 
 ### What a refusal looks like, and how to tell "wait" from "no"
 
@@ -1673,9 +1810,12 @@ field-service API with a tenant id in the path; substitute your own.
 #    HTTP routes each one is.
 $EDITOR .interpolant/policies/declared-actions.json
 
-# 2. Pin it, and tell the tenant about it. Both keys or neither.
-sha256sum .interpolant/policies/declared-actions.json
-$EDITOR .interpolant/policies/tenants.json     # actions + actions_sha256
+# 2. Pin it. `init` already wrote an empty declarations file and pinned it,
+#    so this approves the edit you just made: it prints the old digest, the
+#    new one and what the file now declares, and refuses a file that does
+#    not parse. (By hand: sha256sum the file into the tenant's
+#    `actions_sha256`. Both `actions` and `actions_sha256`, or neither.)
+interpolant acknowledge servicetitan.job.read --repin-actions
 
 # 3. Try to start. The guard refuses every declared action the ceiling does
 #    not name, and lists them. This is expected on the first run.
@@ -1683,9 +1823,8 @@ interpolant doctor
 
 # 4. Acknowledge the ones you mean to allow. It prints the exact Cedar it
 #    would append and writes nothing until you name the action twice.
-interpolant acknowledge servicetitan.job.read --tenant partner
-interpolant acknowledge servicetitan.job.read --tenant partner \
-  --yes servicetitan.job.read
+interpolant acknowledge servicetitan.job.read
+interpolant acknowledge servicetitan.job.read --yes servicetitan.job.read
 
 # 5. Permit it in the workflow policy -- the ceiling only stops bounding it,
 #    it does not grant it. Your policy is what grants it.
@@ -2023,12 +2162,14 @@ being the only ones reachable, or override the integration's authorization
 params in your Nango so the `resource` matches the server you mean to call.
 The first is a smaller change and the second is a smaller blast radius.
 
-### A server **behind** the guard is still the `tools` key, and still not built
+### `mcp` and `tools` are different directions
 
-`mcp` is for a server the guard calls **outbound**. The separate `tools` key,
-for an MCP server of yours running *behind* the guard over stdio, is still
-refused rather than accepted and ignored. Section 9a is how to run one of
-those today.
+Both are built, and mixing them up costs an afternoon:
+
+| | Direction | Block |
+| --- | --- | --- |
+| Salesforce's hosted server, which **the guard calls** | outbound | `mcp` (this section) |
+| Your own server, which **the agent calls through the guard** | inbound, over stdio | `tools` ([§9a](#mapping-your-own-servers-tools-the-tools-block)) |
 
 ### What has not been tested
 
@@ -2195,7 +2336,6 @@ Everything else below is after those.
 | **Nango's own MCP, syncs and webhooks are not used.** The guard needs Nango for auth and nothing else, which is what the free self-hosted edition provides. Its tool-calling and sync features are an Enterprise plan and the guard does not call them | — |
 | `interpolant secrets move`, and a vault. Credentials are environment variables | M2 |
 | Streamable HTTP MCP servers. stdio only | M2 |
-| **An MCP server *behind* the guard, by configuration.** A server the guard calls *outbound* is configuration now -- the `mcp` block, §9b, with Salesforce as the shipped example. A server of yours running behind the guard over stdio still is not: the declarations file's separate `tools` key is refused rather than ignored, and §9a is how to run one today | M2 |
 | Proxied MCP results are not scrubbed | M2 |
 | Slack approvals; delivering an approval at all | M4 |
 | Usage and spending limits, loop detection, kill switches | M5 |
@@ -2221,12 +2361,11 @@ these is available today and none should be designed against as if it were.
 | **An optional AI check, per action** | For permissions that need judgement rather than a rule. **Off by default**, configured per action, and **it can only add a refusal, never remove one**: the deterministic decision happens first and a model is asked only about actions that already passed. Best-effort, and documented as no guarantee |
 | **A dashboard with audiences** | The partner chooses by configuration what each audience sees — their own team versus their customers — which fields and actions appear and what is hidden, with defaults that hide argument values. Their team gets the full log; a customer sees only what is enabled. Today `interpolant-dashboard` writes one static page with a single global `--show-arguments` |
 | **Review of policy changes an agent proposes** | An agent may propose a policy change; a review, on demand or scheduled, flags any change that **loosens or removes** a rule. `interpolant verify` already proves a workflow cannot exceed its ceiling; this is the different question of what changed between two versions |
-| **Usage counting and a kill switch** | A count per transaction attributed to an agent and a customer, and a stop for one agent, one customer or everything that **every running guard honours** and that cancels pending approvals. Needs shared state, which nothing here has yet: a guard today keeps its ledger on its own disk |
+| **Usage counting and a kill switch** | A count per transaction attributed to an agent and a customer, and a stop for one agent, one customer or everything that **every running guard honours** and that cancels pending approvals. Needs shared state |
 
 Untested, as opposed to unbuilt: Node MCP servers via `npx`, Claude Desktop,
 Cursor, servers listing ~40 tools, large tool results, and `git push` over
-smart HTTP. Ask us if one of these is on your path and we will test it
-first.
+smart HTTP.
 
 ---
 

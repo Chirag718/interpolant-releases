@@ -27,17 +27,17 @@ it**, and a boundary that is configuration rather than code.
 
 ## Fifteen minutes to a real decision
 
-Needs Python 3.9+ and the GitHub CLI, signed in.
+Needs Python 3.9 or newer. Nothing else -- no GitHub access, no toolchain.
 
 ```bash
 # 1. Install. One line for your platform; nothing else is needed.
 python3 -m venv .venv && . .venv/bin/activate
 
 # Linux x86-64 -- any current Modal image
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-manylinux_2_28_x86_64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-manylinux_2_28_x86_64.whl
 
 # ...or macOS arm64
-pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.1.0/interpolant-0.1.0-py3-none-macosx_11_0_arm64.whl
+pip install https://github.com/Chirag718/interpolant-releases/releases/download/v0.2.0/interpolant-0.2.0-py3-none-macosx_11_0_arm64.whl
 
 interpolant --version
 
@@ -55,15 +55,45 @@ interpolant run --scope account_id=ACME --user alice@acme.com --role analyst \
 # 5. Read what it decided. `logcheck` re-walks the hash chain with no access
 #    to keys, credentials or policies -- which is what makes it something an
 #    auditor can run.
-interpolant report
+interpolant report            # the run you just made. --all for the whole log
+interpolant report --each     # one line per decision: action, verdict, why
 interpolant-logcheck .interpolant/decisions.jsonl
 interpolant-dashboard .interpolant/decisions.jsonl -o report.html
 ```
+
+**Two things `init` prints that matter.** If you connect over MCP, it rewrites
+your client config so every tool is offered as `<server>__<tool>` — the guard
+has to proxy under one name per server — so **an agent that looks its tools
+up by name needs the `__` suffix**. And it names the policy directory it
+made: `acknowledge`, `report` and the rest read your project's config and use
+it, so you do not pass `--policies` on a project you ran `init` in.
 
 `init` starts in **observe** mode: everything is recorded, nothing is
 blocked. Run your real workload, read the log, then turn enforcement on when
 the log stops surprising you. That order is the point —
 [§7](CUSTOMER_INTERFACE.md#7-observe-then-enforce).
+
+---
+
+## Your own systems, without writing Rust
+
+Two things answer this, and they are different directions:
+
+| Your agent calls… | Add it with | Where |
+| --- | --- | --- |
+| an HTTP API of yours | `actions` + `routes` | [§9b](CUSTOMER_INTERFACE.md) |
+| **its own MCP server, over stdio** | `tools` | [§9a](CUSTOMER_INTERFACE.md) |
+| a hosted MCP server the guard calls out to, like Salesforce's | `mcp` | [§9b](CUSTOMER_INTERFACE.md) |
+
+The middle row is the common one and it is new. Before it, a stdio MCP server
+with no built-in mapping was **observe-only** — every call logged, no policy
+asked about any of them — and the only fix was porting the agent to HTTP.
+Now you name each tool, what it counts as, and which argument identifies the
+resource, and the guard refuses at start-up if the mapping does not mean what
+it says.
+
+A tool you do not list **cannot be called**. That is the intended behaviour:
+a server that grows a tool next week grows it out of reach.
 
 ---
 
@@ -149,12 +179,11 @@ in the wheel. [§9b](CUSTOMER_INTERFACE.md#9b-add-your-own-system-declared-actio
    enabled (`drive.googleapis.com` and `drivemcp.googleapis.com`). Then the
    first real Drive call happens.
    [§9](CUSTOMER_INTERFACE.md#9-real-connectors) has the exact settings; the
-   test itself is written and we will send it with the client details.
+   test itself is written and waiting only on credentials.
 2. **One `tools/list` call against your Salesforce Developer Edition org.**
-   This settles two things we are currently guessing: the real argument names
-   for the tools, and whether an `mcp_api` token reaches the read-only
-   `platform/sobject-reads` server, given that Nango's integration authorises
-   `sobject-all`. We will send you a two-command script and the exact
+   Ask us for the probe script: it runs in two commands and settles two
+   things we are currently guessing — the real argument names, and whether
+   an `mcp_api` token reaches the read-only server. It comes with the exact
    Salesforce setup, including the two propagation delays that look like
    broken configuration and are not.
 
